@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Skeleton Skate - V1 Foundation</title>
+  <style>
+    :root {
+      --bg: #0e1020;
+      --ground: #2b2f3a;
+      --panel: rgba(20, 20, 30, 0.9);
+      --panelText: #eaeaf0;
+      --accent: #7cc6ff;
+      --skeleton: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; padding: 0; background: var(--bg); color: white; font-family: system-ui, -apple-system, "Segoe UI", Roboto; }
+    #container { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* UI Panel (mobile-friendly) */
+    #ui {
+      position: absolute;
+      left: 0; right: 0;
+      bottom: 0;
+      padding: 8px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .button {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid rgba(255,255,255,.15);
+      border-radius: 12px;
+      padding: 12px;
+      text-align: center;
+      font-weight: bold;
+      color: var(--panelText);
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .button:active { transform: scale(0.98); }
+    #hint { grid-column: 1 / -1; text-align: center; opacity: 0.8; font-size: 12px; }
+
+    /* Light header for title (optional) */
+    #header {
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,.25);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-weight: bold;
+      font-size: 14px;
+      z-index: 1;
+    }
+
+    @media (min-width: 800px) {
+      #ui { grid-template-columns: 1fr 1fr; bottom: 16px; left: 16px; right: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="container"></div>
+  <div id="header">Skeleton Skate - V1 Foundation</div>
+
+  <div id="ui" aria-label="Controls">
+    <div class="button" id="btn-left" role="button" aria-label="Turn Left">Left</div>
+    <div class="button" id="btn-right" role="button" aria-label="Turn Right">Right</div>
+    <div class="button" id="btn-accel" role="button" aria-label="Accelerate">Accelerate</div>
+    <div class="button" id="btn-brake" role="button" aria-label="Brake">Brake</div>
+    <div class="button" id="btn-jump" role="button" aria-label="Jump">Jump</div>
+    <div class="button" id="btn-trick" role="button" aria-label="Trick">Trick</div>
+    <div id="hint" class="button" style="grid-column: 1 / -1; background: rgba(0,0,0,.0); border: none; padding: 6px;">
+      Touch controls are large for ease of use. No timers in V1.
+    </div>
+  </div>
+
+  <!-- Three.js via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+  <!-- Optional: OrbitControls (not used for final game; left for reference) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/examples/jsm/controls/OrbitControls.js"></script>
+
+  <script>
+    // Basic Skeleton Skate V1 Foundation
+    // - Lightweight environment
+    // - Procedural skeleton and skateboard
+    // - Third-person camera
+    // - Mobile-friendly UI controls
+
+    // Scene setup
+    let scene, camera, renderer;
+    let worldGroup;
+    let rider, skateboard;
+    let ground;
+    let clock;
+    let velocity = 0;
+    let direction = 0; // -1 left, 0 straight, 1 right
+    let accelActive = false;
+    let brakeActive = false;
+    let jumping = false;
+    let verticalVelocity = 0;
+    const gravity = -9.8;
+    let onGround = true;
+
+    const controls = {
+      left:false, right:false, accel:false, brake:false, jump:false, trick:false
+    };
+
+    // Initialize
+    function init() {
+      const container = document.getElementById('container');
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x87ceeb); // sky blue backdrop
+
+      // Simple ambient light
+      const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+      scene.add(ambient);
+
+      // Directional light for shading
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(5, 10, 7);
+      scene.add(dirLight);
+
+      // Camera
+      const aspect = window.innerWidth / window.innerHeight;
+      camera = new THREE.PerspectiveCamera(60, aspect, 0.1, 1000);
+      camera.position.set(0, 4, -8);
+
+      // Renderer
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+      container.appendChild(renderer.domElement);
+
+      // Scene content
+      worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      // Ground / skatepark (procedural blocks)
+      buildSkatepark();
+
+      // Skeleton + skateboard (stylized)
+      buildSkeletonAndBoard();
+
+      // Bind UI
+      bindUI();
+
+      // Events
+      window.addEventListener('resize', onWindowResize, false);
+
+      clock = new THREE.Clock();
+
+      // Start loop
+      animate();
+    }
+
+    function buildSkatepark() {
+      // Ground plane
+      const groundGeo = new THREE.PlaneGeometry(40, 40);
+      const groundMat = new THREE.MeshStandardMaterial({ color: 0x2a2f2e, roughness: 0.8 });
+      ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      worldGroup.add(ground);
+
+      // Simple skatepark blocks (ramps, rails)
+      const rampGeom = new THREE.BoxGeometry(4, 1, 2);
+      const rampMat = new THREE.MeshStandardMaterial({ color: 0x8a6e3a });
+      const ramp1 = new THREE.Mesh(rampGeom, rampMat);
+      ramp1.position.set(-6, 0.5, 0);
+      ramp1.castShadow = true;
+      ramp1.receiveShadow = true;
+      worldGroup.add(ramp1);
+
+      // Small quarter pipe
+      const pipeGeom = new THREE.CylinderGeometry(2, 2, 6, 12, 1, true); // curved surface
+      const pipeMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8, side: THREE.DoubleSide });
+      const pipe = new THREE.Mesh(pipeGeom, pipeMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(-2, 3, 4);
+      pipe.scale.set(1, 1, 0.8);
+      pipe.visible = true;
+      worldGroup.add(pipe);
+
+      // Rails
+      const railGeom = new THREE.BoxGeometry(6, 0.2, 0.2);
+      const railMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+      const rail = new THREE.Mesh(railGeom, railMat);
+      rail.position.set(0, 0.25, -6);
+      worldGroup.add(rail);
+    }
+
+    function buildSkeletonAndBoard() {
+      // Skeleton (stylized as a simple stacked boxes with a skull-like head)
+      const group = new THREE.Group();
+      // Torso
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.0, 0.3), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      torso.position.y = 1.2;
+      group.add(torso);
+
+      // Head (skull)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 12), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      head.position.y = 1.95;
+      group.add(head);
+
+      // Limb placeholders
+      const limbMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.2), limbMat);
+      armL.position.set(-0.6, 1.0, 0);
+      group.add(armL);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.7, 0.25), limbMat);
+      legL.position.set(-0.25, 0.3, 0);
+      group.add(legL);
+
+      // Skeleton root
+      rider = new THREE.Group();
+      rider.name = "skeleton_rider";
+      rider.add(group);
+
+      // Skateboard (simple rectangular box with wheels)
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.45), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+      board.position.y = 0.35;
+      skateboard = new THREE.Group();
+      skateboard.add(board);
+
+      // Wheels
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+      const wheelGeom = new THREE.CylinderGeometry(0.22, 0.22, 0.2, 16);
+      for (let i = -1; i <= 1; i += 2) {
+        const w1 = new THREE.Mesh(wheelGeom, wheelMat);
+        w1.rotation.z = Math.PI / 2;
+        w1.position.set(i * 0.8, 0.15, -0.25);
+        skateboard.add(w1);
+        const w2 = new THREE.Mesh(wheelGeom, wheelMat);
+        w2.rotation.z = Math.PI / 2;
+        w2.position.set(i * 0.8, 0.15, 0.25);
+        skateboard.add(w2);
+      }
+
+      // Position rider on board
+      rider.position.set(0, 0.4, 0);
+      skateboard.position.set(0, 0.26, 0);
+      rider.add(skateboard);
+      rider.position.set(0, 0.5, 6); // start slightly forward in the skatepark
+      rider.rotation.y = Math.PI; // face forward along -Z
+
+      worldGroup.add(rider);
+    }
+
+    // Input handling (touch)
+    function bindUI() {
+      const leftBtn = document.getElementById('btn-left');
+      const rightBtn = document.getElementById('btn-right');
+      const accelBtn = document.getElementById('btn-accel');
+      const brakeBtn = document.getElementById('btn-brake');
+      const jumpBtn = document.getElementById('btn-jump');
+      const trickBtn = document.getElementById('btn-trick');
+
+      function press(e) { e.preventDefault(); e.currentTarget.classList.add('active'); }
+      function release(e) { e.preventDefault(); e.currentTarget.classList.remove('active'); }
+
+      leftBtn.addEventListener('mousedown', ()=> controls.left = true);
+      leftBtn.addEventListener('mouseup',   ()=> controls.left = false);
+      leftBtn.addEventListener('touchstart', ()=> controls.left = true);
+      leftBtn.addEventListener('touchend',   ()=> controls.left = false);
+
+      rightBtn.addEventListener('mousedown', ()=> controls.right = true);
+      rightBtn.addEventListener('mouseup',   ()=> controls.right = false);
+      rightBtn.addEventListener('touchstart', ()=> controls.right = true);
+      rightBtn.addEventListener('touchend',   ()=> controls.right = false);
+
+      accelBtn.addEventListener('mousedown', ()=> controls.accel = true);
+      accelBtn.addEventListener('mouseup',   ()=> controls.accel = false);
+      accelBtn.addEventListener('touchstart', ()=> controls.accel = true);
+      accelBtn.addEventListener('touchend',   ()=> controls.accel = false);
+
+      brakeBtn.addEventListener('mousedown', ()=> controls.brake = true);
+      brakeBtn.addEventListener('mouseup',   ()=> controls.brake = false);
+      brakeBtn.addEventListener('touchstart', ()=> controls.brake = true);
+      brakeBtn.addEventListener('touchend',   ()=> controls.brake = false);
+
+      jumpBtn.addEventListener('click', ()=> { if (onGround) jumping = true; });
+      trickBtn.addEventListener('click', ()=> { /* Placeholder for V1 trick */ });
+    }
+
+    // Handle resize
+    function onWindowResize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+
+    // Update loop
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta()); // cap delta for stability
+      updatePhysics(dt);
+      updateCamera();
+      renderer.render(scene, camera);
+    }
+
+    function updatePhysics(dt) {
+      // Movement logic (basic)
+      const maxSpeed = 7;
+      const accelRate = 15; // units per second squared
+      const brakeRate = 25;
+
+      // Determine acceleration
+      if (controls.accel) velocity += accelRate * dt;
+      if (controls.brake) velocity -= brakeRate * dt;
+      // Steering
+      if (controls.left) direction = -1;
+      else if (controls.right) direction = 1;
+      else direction = 0;
+
+      // Clamp speed
+      velocity = Math.max(-maxSpeed, Math.min(maxSpeed, velocity));
+
+      // Simple forward along local -Z (in this setup rider looks toward -Z)
+      const forward = new THREE.Vector3(0, 0, -1);
+      forward.applyQuaternion(rider.quaternion);
+
+      // Apply movement
+      const moveStep = forward.clone().multiplyScalar(velocity * dt);
+      rider.position.add(moveStep);
+
+      // Rotate rider for steering (around Y)
+      if (direction !== 0 && Math.abs(velocity) > 0.1) {
+        const turnSpeed = 1.6; // radians per second
+        rider.rotation.y += direction * turnSpeed * dt * (Math.abs(velocity) / maxSpeed);
+      }
+
+      // Jumping / gravity
+      if (jumping && onGround) {
+        verticalVelocity = 6; // jump impulse
+        onGround = false;
+        jumping = false;
+      }
+      if (!onGround) {
+        verticalVelocity += gravity * dt;
+        rider.position.y += verticalVelocity * dt;
+        if (rider.position.y <= 0.5) {
+          rider.position.y = 0.5;
+          onGround = true;
+          verticalVelocity = 0;
+        }
+      }
+
+      // Simple bounds (wrap around area)
+      if (rider.position.z < -20) rider.position.z = 20;
+      if (rider.position.z > 20) rider.position.z = -20;
+      if (rider.position.x < -20) rider.position.x = 20;
+      if (rider.position.x > 20) rider.position.x = -20;
+    }
+
+    function updateCamera() {
+      // Third-person camera following the rider
+      const idealOffset = new THREE.Vector3(0, 3.0, -6.0);
+      const target = rider.position.clone();
+      const camPos = rider.position.clone().add(idealOffset);
+
+      // Smooth camera
+      camera.position.lerp(camPos, 0.1);
+      // Look at rider
+      camera.lookAt(target);
+    }
+
+    // Start
+    init();
+  </script>
+</body>
+</html>
